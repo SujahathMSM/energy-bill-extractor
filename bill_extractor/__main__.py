@@ -13,7 +13,9 @@ from .config import get_settings
 
 def main() -> None:
     settings = get_settings()
-    uvicorn.run("bill_extractor.api:app", host=settings.host, port=settings.port)
+    uvicorn.run(
+        "bill_extractor.api:app", host=settings.host, port=settings.port, server_header=False
+    )
 
 
 if __name__ == "__main__":

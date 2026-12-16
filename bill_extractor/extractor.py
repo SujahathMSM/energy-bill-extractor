@@ -16,6 +16,12 @@ from .validation import analyse
 class ExtractionError(RuntimeError):
     """The model never produced output that matched the schema."""
 
+    def __init__(self, message: str, input_tokens: int = 0, output_tokens: int = 0) -> None:
+        super().__init__(message)
+        # The failed attempts were still billed; the API counts them toward the daily budget.
+        self.input_tokens = input_tokens
+        self.output_tokens = output_tokens
+
 
 _NUMERIC_FIELDS = (
     "previous_reading",
@@ -149,7 +155,9 @@ class BillExtractor:
 
         if extraction is None:
             raise ExtractionError(
-                f"Model output failed validation after {self.max_attempts} attempts:\n{feedback}"
+                f"Model output failed validation after {self.max_attempts} attempts:\n{feedback}",
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
             )
 
         derived, checks = analyse(extraction)

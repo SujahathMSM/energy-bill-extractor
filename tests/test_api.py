@@ -68,7 +68,8 @@ def test_demo_page_is_served(client):
 
 
 def test_demo_page_has_savings_ui(client):
-    page = client.get("/").text
+    # The markup lives in index.html, the behaviour in app.js; check the two together.
+    page = client.get("/").text + client.get("/static/app.js").text
     assert "Switching savings" in page
     assert "savings-compare" in page
     assert "Compare to target tariff" in page
@@ -77,7 +78,12 @@ def test_demo_page_has_savings_ui(client):
 
 def test_health_reports_upload_limits(client):
     limits = client.get("/health").json()["limits"]
-    assert limits == {"max_upload_mb": 1.0, "max_pages": 3}
+    assert limits == {
+        "max_upload_mb": 1.0,
+        "max_pages": 3,
+        "extractions_per_minute": 10,
+        "extractions_per_day": 200,
+    }
 
 
 @pytest.mark.parametrize(
@@ -126,4 +132,9 @@ def test_launcher_uses_port_from_settings(monkeypatch):
         launcher.main()
     finally:
         get_settings.cache_clear()
-    assert calls == {"app": "bill_extractor.api:app", "host": "127.0.0.1", "port": 8010}
+    assert calls == {
+        "app": "bill_extractor.api:app",
+        "host": "127.0.0.1",
+        "port": 8010,
+        "server_header": False,
+    }
