@@ -116,3 +116,43 @@ costs. The architecture, stack and model provider were not changed.
     config defaulted to Sonnet. Sonnet is kept as the default for accuracy on poor photos;
     the README and `.env.example` now present Haiku as the cost option. Changing a default
     that changes accuracy is the owner's call.
+
+## Production protection
+
+27. **Protection lives in the app, not only in a gateway.** API keys, rate limits, a
+    concurrency cap and a daily budget are a few hundred lines with no new services, so the
+    single Render instance is safe on its own. A gateway (Cloudflare Access, an API
+    gateway) can still sit in front; nothing here conflicts with one.
+28. **Auth is off unless `BILLX_API_KEYS` is set**, so local runs, tests and the mock demo
+    keep working unchanged. With a real backend and no keys the app still starts, but logs
+    a warning. Keys shorter than 24 characters stop the app at startup rather than run with
+    weak protection. Keys are compared in constant time, checked before the upload is read,
+    and logged only as a short SHA-256 prefix (`key_1a2b3c4d`).
+29. **Plain shared keys, not OAuth or a user database.** Callers are a few partner systems
+    or a reviewer's browser, not the public. Several keys can be set, one per client, so one
+    can be revoked without touching the others. Per-user accounts belong with the review
+    queue, when there are users to manage.
+30. **Rate limits are per key (per IP without keys), sliding windows, in memory.** Defaults:
+    10 extractions a minute, 200 a day. Only extraction is limited; `/v1/savings` is pure
+    arithmetic. In-memory counters are exact for one instance and need no Redis; with N
+    instances each enforces its own. Per-IP limits trust `X-Forwarded-For` because Render
+    hides its proxy addresses, so they are best-effort; `FORWARDED_ALLOW_IPS` narrows that
+    where the proxy is known.
+31. **A concurrency cap with a short queue** (4 calls, 20 s wait, then 503 + Retry-After)
+    protects memory on the 512 MB instance and the provider's rate limit; a burst waits
+    briefly instead of piling up 90-second calls.
+32. **The daily budget is an estimate**, from the token counts the provider returns and the
+    price table, checked before each extraction. Requests already running can overshoot by at
+    most the concurrency cap times one bill (about $0.05 on Sonnet). Tokens from failed
+    repair attempts are counted. It resets at midnight UTC. The provider's own spend limit
+    stays the hard stop.
+33. **Prometheus metrics with `prometheus-client`**, the one new dependency. A registry per
+    app instance keeps tests independent. Labels are route templates and fixed outcome or
+    check names, so cardinality is bounded and no bill data or key can reach a label.
+    `/metrics` uses its own token when set, else the API keys.
+34. **The page's script moved to `static/app.js`** so the Content Security Policy can say
+    `script-src 'self'`: markup injected into the page cannot run code. Inline styles stay
+    allowed (the result view sets widths and colours inline); `/docs` gets a looser policy
+    because Swagger UI loads from jsDelivr with an inline starter script. JSON responses get
+    `default-src 'none'`. HSTS is sent only over HTTPS.
+

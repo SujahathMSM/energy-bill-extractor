@@ -20,3 +20,14 @@ services:
         value: "10"
       - key: BILLX_CORS_ORIGINS
         value: ""
+      # Protection. Set keys before switching to a real model; see DEPLOY.md.
+      - key: BILLX_API_KEYS
+        sync: false       # `make api-key` prints one; empty leaves the API open (mock demo)
+      - key: BILLX_DAILY_BUDGET_USD
+        value: "2"        # about 2,500 bills a day on Haiku; extraction pauses until midnight UTC
+      - key: BILLX_RATE_LIMIT_PER_MINUTE
+        value: "10"
+      - key: BILLX_RATE_LIMIT_PER_DAY
+        value: "200"
+      - key: BILLX_METRICS_TOKEN
+        sync: false       # for a Prometheus scraper; empty = any API key can read /metrics
