@@ -1,4 +1,4 @@
-.PHONY: help install dev test lint format eval eval-oracle data docker docker-run
+.PHONY: help install dev test lint format eval eval-oracle data docker docker-run api-key
 
 help:  ## List targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -25,6 +25,9 @@ eval:  ## Run the evaluation: Claude if ANTHROPIC_API_KEY is set, else simulated
 
 eval-oracle:  ## Harness self-test: the ground-truth backend must score 100%
 	python -m evals.run_eval --backend oracle --no-write
+
+api-key:  ## Print a new random API key for BILLX_API_KEYS
+	@python -c "import secrets; print(secrets.token_urlsafe(32))"
 
 data:  ## Generate the synthetic evaluation set into evals/data/synthetic
 	python -m evals.generate_dataset

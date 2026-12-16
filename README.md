@@ -163,6 +163,9 @@ Deploying to Render takes a few clicks; see [DEPLOY.md](DEPLOY.md).
 curl -F "file=@bill_extractor/static/samples/bill_011_fault.pdf" http://localhost:8000/v1/bills/extract
 ```
 
+When the server sets `BILLX_API_KEYS`, add the key:
+`-H "Authorization: Bearer $BILLX_KEY"` (or `-H "X-API-Key: $BILLX_KEY"`).
+
 The response (trimmed), from the planted-error sample in demo mode:
 
 ```json
@@ -206,14 +209,40 @@ The response (trimmed), from the planted-error sample in demo mode:
 | Status | Meaning |
 |---|---|
 | 400 | Empty file |
+| 401 | Missing or unknown API key (only when the server sets `BILLX_API_KEYS`) |
 | 413 | File over `BILLX_MAX_UPLOAD_MB`, or an image with too many pixels |
 | 415 | Not a readable PDF, PNG, JPEG, WebP or HEIC (e.g. password-protected PDF) |
 | 422 | The model's answer never matched the schema, even after the repair attempt |
-| 502 / 503 / 504 | Provider error / busy or rate-limited (`Retry-After` set) / timed out |
+| 429 | Too many extractions from this key or IP (`Retry-After` set) |
+| 502 / 504 | Provider error / provider timed out |
+| 503 | Server busy, daily budget spent, or provider busy (`Retry-After` set) |
 
 Each error has a readable `detail` and an `X-Request-ID` header. Interactive docs are at
 `/docs`. `POST /v1/savings` takes an extraction and a target tariff and returns the annual
 saving (example in `/docs`).
+
+## Running it in production
+
+The app is safe to put on a public URL with a real model once `BILLX_API_KEYS` is set.
+Everything below is on by default except keys and the budget, and is configured in
+[.env.example](.env.example):
+
+- **API keys.** Every `/v1/` route needs a key (Bearer or `X-API-Key`), checked before the
+  upload is read. The page asks for the key and keeps it in the tab only. Logs show a hash
+  of the key, never the key.
+- **Rate limits.** 10 extractions a minute and 200 a day per key (per IP without keys), with
+  `Retry-After` and `X-RateLimit-*` headers.
+- **Concurrency cap.** At most 4 model calls at once; others queue for up to 20 s, then 503.
+- **Daily budget.** `BILLX_DAILY_BUDGET_USD` stops extraction for the rest of the UTC day once
+  the estimated spend reaches it. Failed repair attempts count too.
+- **Metrics.** `GET /metrics` serves Prometheus metrics: requests by route and status,
+  extraction latency and outcome, failed checks by name, tokens, spend, refusals. See
+  [DEPLOY.md](DEPLOY.md#monitoring) for the alerts worth setting.
+- **Security headers.** A strict Content Security Policy (no inline script on the page),
+  `nosniff`, no framing, no referrer, HSTS over HTTPS, and no `Server` header.
+
+These limits live in memory, so each instance enforces its own. That fits the single
+instance in `render.yaml`; several instances would need shared counters (e.g. Redis).
 
 ## Tests, lint and evaluation
 
@@ -232,7 +261,10 @@ runs lint and tests on every push and PR, then builds the Docker image and smoke
 
 ```
 bill_extractor/
-  api.py            FastAPI app: endpoints, error mapping, CORS, upload guard
+  api.py            FastAPI app: endpoints, error mapping, middleware wiring
+  guard.py          API keys, rate limits, concurrency cap, daily budget
+  metrics.py        Prometheus metrics for /metrics
+  security.py       security headers and Content Security Policy
   extractor.py      pipeline: preprocess, model call, validate and repair, checks
   preprocess.py     PDF/image/HEIC to page images; size, blur and type guards
   schema.py         strict Pydantic models (also the JSON schema sent to the model)
@@ -243,7 +275,7 @@ bill_extractor/
   synth.py          synthetic bill generator (layouts, faults, photo damage)
   scoring.py        field-level scoring and summary metrics
   pricing.py        token prices for cost estimates
-  static/           demo page and sample bills
+  static/           demo page (index.html, app.js) and sample bills
 evals/              generate_dataset.py, run_eval.py, simulated.py, results/
 tests/              pytest suite
 ```
@@ -259,8 +291,12 @@ tests/              pytest suite
   an MPAN misread that still passes its check digit. Per-field source locations would let a
   reviewer jump to each value on the bill.
 - **Annual use ignores seasons.** It is the daily average × 365.
-- **No auth or rate limiting.** Put the API behind a gateway before exposing a real-model
-  backend publicly.
+- **Limits are per process.** Rate limits, the concurrency cap and the daily budget are kept
+  in memory. Running several instances multiplies them; shared counters (Redis) are the next
+  step. Without API keys, limits are per IP address, which a client can forge through
+  `X-Forwarded-For` when every proxy is trusted; keys are the real control.
+- **No review queue yet.** Flagged results are returned to the caller, not stored for a
+  person to correct.
 
 Also in this repository: [AUDIT.md](AUDIT.md) (the state of the project before the final
 polish) and [DECISIONS.md](DECISIONS.md).

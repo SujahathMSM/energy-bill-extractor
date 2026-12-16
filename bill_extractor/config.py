@@ -7,6 +7,7 @@ from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BackendName = Literal["mock", "anthropic", "openai", "ollama"]
+MIN_API_KEY_LENGTH = 24
 
 
 class Settings(BaseSettings):
@@ -68,17 +69,61 @@ class Settings(BaseSettings):
     # served by the API itself and needs no CORS. "*" allows any origin (no credentials).
     cors_origins: str = Field("", alias="BILLX_CORS_ORIGINS")
 
+    # --- Protection for a public deployment (see DEPLOY.md) ---
+    # Comma-separated API keys. When set, every /v1/ route needs one, sent as
+    # "Authorization: Bearer <key>" or "X-API-Key: <key>". Empty (default) leaves the API
+    # open, which is fine on localhost or for the mock demo, not for a real model on a
+    # public URL. Each key must be at least 24 characters; make one with `make api-key`.
+    api_keys: str = Field("", alias="BILLX_API_KEYS")
+    # Bearer token for GET /metrics. Unset: /metrics accepts any API key, or is open when
+    # no API keys are set either.
+    metrics_token: str | None = Field(None, alias="BILLX_METRICS_TOKEN")
+    # Extractions per client (an API key, or an IP address when auth is off), counted over
+    # a sliding 60 seconds and a sliding 24 hours. 0 turns a limit off.
+    rate_limit_per_minute: int = Field(10, alias="BILLX_RATE_LIMIT_PER_MINUTE", ge=0)
+    rate_limit_per_day: int = Field(200, alias="BILLX_RATE_LIMIT_PER_DAY", ge=0)
+    # Model calls running at once in this process. Further requests wait up to
+    # BILLX_QUEUE_TIMEOUT_S for a free slot, then get 503 with Retry-After.
+    max_concurrent_extractions: int = Field(
+        4, alias="BILLX_MAX_CONCURRENT_EXTRACTIONS", ge=1, le=64
+    )
+    queue_timeout_s: float = Field(20.0, alias="BILLX_QUEUE_TIMEOUT_S", ge=0)
+    # Estimated model spend per UTC day, in US dollars, after which extraction answers 503
+    # until midnight UTC. 0 (default) means no limit. Needs a model listed in pricing.py.
+    daily_budget_usd: float = Field(0.0, alias="BILLX_DAILY_BUDGET_USD", ge=0)
+
     @field_validator(
-        "anthropic_api_key", "openai_api_key", "openai_base_url", "openai_model", mode="before"
+        "anthropic_api_key",
+        "openai_api_key",
+        "openai_base_url",
+        "openai_model",
+        "metrics_token",
+        mode="before",
     )
     @classmethod
     def _blank_is_unset(cls, value):
         """`OPENAI_BASE_URL=` copied from .env.example means "not set", not an empty URL."""
         return None if isinstance(value, str) and not value.strip() else value
 
+    @field_validator("api_keys")
+    @classmethod
+    def _keys_are_long(cls, value: str) -> str:
+        """Refuse to start with a guessable key rather than run with weak protection."""
+        for key in (k.strip() for k in value.split(",")):
+            if key and len(key) < MIN_API_KEY_LENGTH:
+                raise ValueError(
+                    f"every key in BILLX_API_KEYS must be at least {MIN_API_KEY_LENGTH} "
+                    "characters; generate one with `make api-key`"
+                )
+        return value
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def api_key_list(self) -> list[str]:
+        return [k.strip() for k in self.api_keys.split(",") if k.strip()]
 
 
 @lru_cache
